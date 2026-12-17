@@ -1,7 +1,8 @@
+import { ObjectId } from "mongodb";
 import { db } from "../../config/db.js";
 
 export interface Product {
-  _id?: string;
+  _id?: ObjectId;
   name: string;
   description: string;
   image: string[];
