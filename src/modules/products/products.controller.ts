@@ -1,12 +1,12 @@
 
 import { Request, Response } from "express";
-import ProductService from "./products.service.js";
+import productsService from "./products.service.js";
+// import ProductService from "./products.service.js";
 
 // All products
 const getAllProducts = async (req: Request, res: Response) => {
   try {
-    const products = await ProductService.loadAllProducts();
-
+    const products = await productsService.loadAllProducts();
     res.status(200).send({
       success: true,
       data: products,
@@ -19,10 +19,10 @@ const getAllProducts = async (req: Request, res: Response) => {
   }
 };
 
-// Featured products without discount
+// Featured products
 const getFeaturedProducts = async (req: Request, res: Response) => {
   try {
-    const products = await ProductService.loadFeaturedProducts();
+    const products = await productsService.loadFeaturedProducts();
 
     res.status(200).send({
       success: true,
@@ -41,7 +41,7 @@ const getProductById = async (req: Request, res: Response) => {
   try {
     const id = req.params.id as string;
 
-    const product = await ProductService.loadProductById(id);
+    const product = await productsService.loadProductById(id);
 
     if (!product) {
       return res.status(404).send({
@@ -50,12 +50,12 @@ const getProductById = async (req: Request, res: Response) => {
       });
     }
 
-    res.status(200).send({
+    return res.status(200).send({
       success: true,
       data: product,
     });
   } catch (error) {
-    res.status(500).send({
+    return res.status(500).send({
       success: false,
       message: "Failed to fetch product details",
     });
@@ -65,7 +65,7 @@ const getProductById = async (req: Request, res: Response) => {
 // All offers
 const getAllOffers = async (req: Request, res: Response) => {
   try {
-    const offers = await ProductService.loadAllOffers();
+    const offers = await productsService.loadAllOffers();
 
     res.status(200).send({
       success: true,

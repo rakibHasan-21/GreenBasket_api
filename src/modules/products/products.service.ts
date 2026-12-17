@@ -9,13 +9,11 @@ const loadAllProducts = (): Promise<Product[]> => {
   }).toArray();
 };
 
-// Featured products without discount
+// Featured products
 const loadFeaturedProducts = (): Promise<Product[]> => {
   return productCollection.find({
     isAvailable: true,
     isActive: true,
-    isFeatured: true,
-    discountPercentage: 0,
   }).toArray();
 };
 
