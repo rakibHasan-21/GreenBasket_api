@@ -1,7 +1,6 @@
 
 import { Request, Response } from "express";
 import productsService from "./products.service.js";
-// import ProductService from "./products.service.js";
 
 // All products
 const getAllProducts = async (req: Request, res: Response) => {
@@ -23,7 +22,7 @@ const getAllProducts = async (req: Request, res: Response) => {
 const getFeaturedProducts = async (req: Request, res: Response) => {
   try {
     const products = await productsService.loadFeaturedProducts();
-
+    
     res.status(200).send({
       success: true,
       data: products,

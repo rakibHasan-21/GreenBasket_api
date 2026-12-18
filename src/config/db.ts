@@ -8,6 +8,7 @@ export async function connectToMongoDB() {
     return client;
   } catch (err) {
     console.dir(err);
+    throw err;
   }
 }
 export const db = client.db('GreenBasket')

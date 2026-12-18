@@ -6,7 +6,6 @@ import express, {
 import cors from "cors";
 
 import routes from "./routes/index.js";
-import managerRouter from "./modules/manager/manager.routes.js";
 
 export const app: Express = express();
 app.use(
@@ -18,7 +17,6 @@ app.use(
 app.use(express.json());
 
 app.use("/api/v1", routes);
-app.use("/api/manager", managerRouter);
 
 // Home Route
 app.get("/", (req: Request, res: Response) => {
