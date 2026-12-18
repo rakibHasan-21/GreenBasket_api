@@ -9,7 +9,12 @@ import routes from "./routes/index.js";
 // import authRouter from "./routes/auth.route.js";
 
 export const app: Express = express();
-app.use(cors())
+app.use(
+  cors({
+    origin: process.env.WEB_URL ?? "http://localhost:3000",
+    credentials: true,
+  })
+)
 app.use(express.json());
 
 // API Routes

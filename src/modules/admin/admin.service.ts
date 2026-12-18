@@ -262,7 +262,7 @@ export const getAdminProfileService = async (adminId: string) => {
     throw new Error("Invalid admin ID");
   }
 
-  const admin = await database.collection("users").findOne(
+  const admin = await database.collection("user").findOne(
     {
       _id: new ObjectId(adminId),
       role: "admin",
@@ -294,7 +294,7 @@ export const updateAdminProfileService = async (
     updatedAt: new Date(),
   };
 
-  const result = await database.collection("users").findOneAndUpdate(
+  const result = await database.collection("user").findOneAndUpdate(
     {
       _id: new ObjectId(adminId),
       role: "admin",
