@@ -6,7 +6,7 @@ import express, {
 import cors from "cors";
 
 import routes from "./routes/index.js";
-// import authRouter from "./routes/auth.route.js";
+import managerRouter from "./modules/manager/manager.routes.js";
 
 export const app: Express = express();
 app.use(
@@ -17,18 +17,8 @@ app.use(
 )
 app.use(express.json());
 
-// API Routes
-
-// app.use(
-//   cors({
-//     origin: "http://localhost:3000",
-//     credentials: true,
-//   })
-// );
-
-// Better Auth Route
-// app.use("/api/auth", authRouter);
 app.use("/api/v1", routes);
+app.use("/api/manager", managerRouter);
 
 // Home Route
 app.get("/", (req: Request, res: Response) => {
