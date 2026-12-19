@@ -8,6 +8,9 @@ export interface Product {
   image: string[];
 
   storeName: string;
+  // Id of the manager who added this product (set by POST /manager/products
+  // so it always shows up in that manager's My Store page)
+  managerId?: string;
   category: string;
   unit: string;
 

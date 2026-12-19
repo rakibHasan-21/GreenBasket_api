@@ -2,7 +2,6 @@ import { type Filter, ObjectId } from "mongodb";
 import { db } from "../../config/db.js";
 import { type Product, productCollection } from "../products/products.model.js";
 import {
-  CreateProductResult,
   ManagerOverview,
   ManagerStore,
   ManagerStoreInfo,
@@ -39,7 +38,13 @@ const getCollectionNames = async (): Promise<Set<string> | null> => {
   }
 };
 
-export const getManagerOverviewService = async (): Promise<ManagerOverview> => {
+// Product stats are scoped to the signed-in manager's store (assigned
+// store id / store name, plus products they added themselves) so a new
+// product immediately shows up in the Overview numbers. Falls back to the
+// unscoped counts when no manager id is available.
+export const getManagerOverviewService = async (
+  managerId?: string
+): Promise<ManagerOverview> => {
   const collectionNames = await getCollectionNames();
 
   const ordersCollection = resolveCollection(collectionNames, "orders", [
@@ -59,6 +64,11 @@ export const getManagerOverviewService = async (): Promise<ManagerOverview> => {
     "Payment",
   ]);
 
+  const productFilter = managerId
+    ? await buildMyStoreFilter(managerId)
+    : null;
+  const productScope: Filter<Product> = productFilter ?? {};
+
   const [
     totalProducts,
     availableProducts,
@@ -70,19 +80,26 @@ export const getManagerOverviewService = async (): Promise<ManagerOverview> => {
     salesFromTransactions,
     salesFromOrders,
   ] = await Promise.all([
-    // Total Products
-    productCollection.countDocuments(),
+    // Total Products (manager's store)
+    productCollection.countDocuments(productScope),
 
     // Available Products
-    productCollection.countDocuments({ isAvailable: true }),
+    productCollection.countDocuments({
+      ...productScope,
+      isAvailable: true,
+    }),
 
     // Low Stock Products (in stock, but running out)
     productCollection.countDocuments({
+      ...productScope,
       stock: { $gt: 0, $lte: LOW_STOCK_THRESHOLD },
     }),
 
     // Out of Stock Products
-    productCollection.countDocuments({ stock: { $lte: 0 } }),
+    productCollection.countDocuments({
+      ...productScope,
+      stock: { $lte: 0 },
+    }),
 
     // Total Orders
     ordersCollection.countDocuments(),
@@ -249,31 +266,50 @@ const buildStoreFilter = (store: ManagerStore): Filter<Product> | null => {
   return { $or: clauses };
 };
 
-// GET /manager/products - all products of the manager's assigned store
+// Everything that belongs in the signed-in manager's My Store page:
+// products of the assigned store (matched by store id or store name) plus
+// products this manager added themselves. The creator clause guarantees a
+// newly added product always appears - even when the manager has no store
+// assigned or typed a store name different from the assignment.
+const buildMyStoreFilter = async (
+  managerId: string
+): Promise<Filter<Product> | null> => {
+  const clauses: Filter<Product>[] = [];
+
+  const store = await resolveManagerStore(managerId);
+  const storeFilter = store ? buildStoreFilter(store) : null;
+  if (storeFilter) clauses.push(storeFilter);
+
+  if (ObjectId.isValid(managerId)) {
+    clauses.push({ managerId } as Filter<Product>);
+  }
+
+  if (clauses.length === 0) return null;
+  if (clauses.length === 1) return clauses[0];
+
+  return { $or: clauses };
+};
+
+// GET /manager/products - products of the manager's assigned store plus
+// products they added themselves
 export const getMyStoreProductsService = async (
   managerId: string
 ): Promise<Product[]> => {
-  const store = await resolveManagerStore(managerId);
-  if (!store) return [];
-
-  const filter = buildStoreFilter(store);
+  const filter = await buildMyStoreFilter(managerId);
   if (!filter) return [];
 
   return await productCollection.find(filter).toArray();
 };
 
-// PATCH /manager/products/:id - update a product owned by the manager's store
+// PATCH /manager/products/:id - update a product visible in the manager's store
 export const updateMyStoreProductService = async (
   managerId: string,
   productId: string,
   updates: ProductUpdateInput
 ): Promise<StoreMutationResult> => {
-  const store = await resolveManagerStore(managerId);
-  if (!store) return { status: "forbidden" };
-
   if (!ObjectId.isValid(productId)) return { status: "not_found" };
 
-  const storeFilter = buildStoreFilter(store);
+  const storeFilter = await buildMyStoreFilter(managerId);
   if (!storeFilter) return { status: "forbidden" };
 
   const filter: Filter<Product> = {
@@ -292,17 +328,14 @@ export const updateMyStoreProductService = async (
   return { status: "ok", product };
 };
 
-// DELETE /manager/products/:id - delete a product owned by the manager's store
+// DELETE /manager/products/:id - delete a product visible in the manager's store
 export const deleteMyStoreProductService = async (
   managerId: string,
   productId: string
 ): Promise<StoreMutationResult> => {
-  const store = await resolveManagerStore(managerId);
-  if (!store) return { status: "forbidden" };
-
   if (!ObjectId.isValid(productId)) return { status: "not_found" };
 
-  const storeFilter = buildStoreFilter(store);
+  const storeFilter = await buildMyStoreFilter(managerId);
   if (!storeFilter) return { status: "forbidden" };
 
   const result = await productCollection.deleteOne({
@@ -315,24 +348,15 @@ export const deleteMyStoreProductService = async (
   return { status: "ok" };
 };
 
-// POST /manager/products - create a product in the manager's assigned store
+// POST /manager/products - create a product. The manager types the store
+// name themselves and it is saved with the product as provided, so no
+// assigned store is required (authentication still happens in middleware).
+// The creator's id is stamped on the document so the product shows up in
+// their My Store page and Overview statistics right away.
 export const createMyStoreProductService = async (
   managerId: string,
   input: ProductCreateInput
-): Promise<CreateProductResult> => {
-  const store = await resolveManagerStore(managerId);
-  if (!store) return { status: "forbidden" };
-
-  const assignedName = effectiveStoreName(store);
-  if (!assignedName) return { status: "forbidden" };
-
-  // The store identity always comes from the manager's own assignment - a
-  // supplied store name must match it so a product can never land in a
-  // foreign store
-  if (input.storeName && input.storeName.trim() !== assignedName) {
-    return { status: "store_mismatch" };
-  }
-
+): Promise<Product> => {
   const price = input.price;
   const discountPrice = input.discountPrice ?? price;
   const discountPercentage =
@@ -345,7 +369,8 @@ export const createMyStoreProductService = async (
     name: input.name,
     description: input.description,
     image: input.image,
-    storeName: assignedName,
+    storeName: input.storeName,
+    ...(ObjectId.isValid(managerId) ? { managerId } : {}),
     category: input.category,
     unit: input.unit,
     price,
@@ -361,5 +386,5 @@ export const createMyStoreProductService = async (
 
   const result = await productCollection.insertOne(product);
 
-  return { status: "ok", product: { ...product, _id: result.insertedId } };
+  return { ...product, _id: result.insertedId };
 };

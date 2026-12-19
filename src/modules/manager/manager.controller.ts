@@ -149,18 +149,16 @@ const parseCreateBody = (body: unknown): ParseCreateResult => {
     return { error: "Stock must be a whole number of 0 or more" };
   }
 
-  let storeName: string | undefined;
-  const storeValue = source.storeName;
-  if (typeof storeValue === "string" && storeValue.trim()) {
-    storeName = storeValue.trim();
-  }
+  // The store name is typed manually by the manager and saved as-is
+  const storeName = requiredString("storeName");
+  if (!storeName) return { error: "Store name is required" };
 
   return {
     input: {
       name,
       description,
       image,
-      ...(storeName ? { storeName } : {}),
+      storeName,
       category,
       unit,
       price,
@@ -172,11 +170,13 @@ const parseCreateBody = (body: unknown): ParseCreateResult => {
 
 // GET /api/v1/manager/overview
 export const getManagerOverview = async (
-  req: Request,
+  req: AuthenticatedRequest,
   res: Response<ManagerOverviewApiResponse>
 ): Promise<void> => {
   try {
-    const overview = await getManagerOverviewService();
+    // When a manager session is present the product statistics are scoped
+    // to their store; without one the unscoped counts are returned.
+    const overview = await getManagerOverviewService(req.user?.id);
 
     res.status(200).json({
       success: true,
@@ -407,28 +407,15 @@ export const addMyStoreProduct = async (
       return;
     }
 
-    const result = await createMyStoreProductService(managerId, parsed.input);
-
-    if (result.status === "forbidden") {
-      res.status(403).json({
-        success: false,
-        message: "No store assigned to this manager",
-      });
-      return;
-    }
-
-    if (result.status === "store_mismatch") {
-      res.status(400).json({
-        success: false,
-        message: "Store name does not match your assigned store",
-      });
-      return;
-    }
+    const product = await createMyStoreProductService(
+      managerId,
+      parsed.input
+    );
 
     res.status(201).json({
       success: true,
       message: "Product added successfully",
-      data: result.product,
+      data: product,
     });
   } catch (error) {
     console.error("Add Store Product Error:", error);

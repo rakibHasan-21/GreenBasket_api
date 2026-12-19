@@ -62,15 +62,14 @@ export interface ProductUpdateInput {
   stock?: number;
 }
 
-// Validated payload for creating a product in the manager's store.
-// The store identity is never taken from here - it is resolved from the
-// authenticated manager's own user document (`storeName` is only used to
-// confirm the manager picked their own store).
+// Validated payload for creating a product. `storeName` is entered
+// manually by the manager and is saved with the product exactly as
+// provided - no assigned-store requirement.
 export interface ProductCreateInput {
   name: string;
   description: string;
   image: string[];
-  storeName?: string;
+  storeName: string;
   category: string;
   unit: string;
   price: number;
@@ -90,9 +89,3 @@ export type StoreMutationResult =
   | { status: "forbidden" }
   | { status: "not_found" }
   | { status: "ok"; product?: Product };
-
-// Result of creating a product in the manager's store
-export type CreateProductResult =
-  | { status: "forbidden" }
-  | { status: "store_mismatch" }
-  | { status: "ok"; product: Product };
