@@ -23,3 +23,4 @@ app.use("/api/v1", routes);
 app.get("/", (req: Request, res: Response) => {
   res.send('api call');
 });
+export default app;
