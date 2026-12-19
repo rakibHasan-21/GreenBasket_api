@@ -12,12 +12,21 @@ import {
   getMyStoreProducts,
   updateMyStoreProduct,
 } from "./manager.controller.js";
+import ordersRouter from "./orders/orders.routes.js";
+import profileRouter from "./profile/profile.routes.js";
 
 const router = Router();
 const webUrl = process.env.WEB_URL ?? "http://localhost:3000";
 
-// Resolves the signed-in manager's id from the session cookie, or null
-const resolveManagerId = async (req: Request): Promise<string | null> => {
+interface ManagerSessionUser {
+  id: string;
+  email?: string;
+}
+
+// Resolves the signed-in manager's session user from the session cookie, or null
+const resolveManagerSession = async (
+  req: Request
+): Promise<ManagerSessionUser | null> => {
   try {
     const cookie = req.headers.cookie;
 
@@ -28,7 +37,7 @@ const resolveManagerId = async (req: Request): Promise<string | null> => {
     });
 
     const session = (await response.json()) as {
-      user?: { id?: string; role?: string };
+      user?: { id?: string; role?: string; email?: string };
     } | null;
 
     if (
@@ -39,7 +48,10 @@ const resolveManagerId = async (req: Request): Promise<string | null> => {
       return null;
     }
 
-    return session.user.id;
+    return {
+      id: session.user.id,
+      ...(session.user.email ? { email: session.user.email } : {}),
+    };
   } catch (error) {
     console.error("Manager Auth Error:", error);
     return null;
@@ -48,13 +60,13 @@ const resolveManagerId = async (req: Request): Promise<string | null> => {
 
 // Verifies the session cookie and only lets signed-in managers through
 const requireManager = async (
-  req: Request & { user?: { id: string } },
+  req: Request & { user?: ManagerSessionUser },
   res: Response,
   next: NextFunction
 ): Promise<void> => {
-  const managerId = await resolveManagerId(req);
+  const manager = await resolveManagerSession(req);
 
-  if (!managerId) {
+  if (!manager) {
     res.status(401).json({
       success: false,
       message: "Unauthorized",
@@ -62,7 +74,7 @@ const requireManager = async (
     return;
   }
 
-  req.user = { id: managerId };
+  req.user = manager;
   next();
 };
 
@@ -70,14 +82,14 @@ const requireManager = async (
 // never rejects the request (the overview stays reachable as before and
 // simply falls back to unscoped statistics without a session)
 const attachManager = async (
-  req: Request & { user?: { id: string } },
+  req: Request & { user?: ManagerSessionUser },
   _res: Response,
   next: NextFunction
 ): Promise<void> => {
-  const managerId = await resolveManagerId(req);
+  const manager = await resolveManagerSession(req);
 
-  if (managerId) {
-    req.user = { id: managerId };
+  if (manager) {
+    req.user = manager;
   }
 
   next();
@@ -95,5 +107,8 @@ router.get("/products", requireManager, getMyStoreProducts);
 router.post("/products", requireManager, addMyStoreProduct);
 router.patch("/products/:id", requireManager, updateMyStoreProduct);
 router.delete("/products/:id", requireManager, deleteMyStoreProduct);
+
+router.use("/orders", requireManager, ordersRouter);
+router.use("/profile", requireManager, profileRouter);
 
 export default router;
