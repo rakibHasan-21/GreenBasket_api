@@ -30,6 +30,9 @@ export interface StoreManager {
   image?: string;
   role: "manager";
   isActive: boolean;
+  // Store assigned to the manager by the admin (may be unset)
+  storeId?: string;
+  storeName?: string;
   createdAt?: Date;
 }
 

@@ -2,9 +2,12 @@ import { type Filter, ObjectId } from "mongodb";
 import { db } from "../../config/db.js";
 import { type Product, productCollection } from "../products/products.model.js";
 import {
+  CreateProductResult,
   ManagerOverview,
   ManagerStore,
+  ManagerStoreInfo,
   ManagerUserDoc,
+  ProductCreateInput,
   ProductUpdateInput,
   SalesDocument,
   StoreMutationResult,
@@ -202,6 +205,25 @@ export const resolveManagerStore = async (
   };
 };
 
+// The name products of this store are identified by. Falls back to the
+// assigned store id, which may itself hold the store name.
+const effectiveStoreName = (store: ManagerStore): string | undefined =>
+  store.storeName ?? store.storeId;
+
+// GET /manager/store - store assigned to the signed-in manager
+export const getManagerStoreInfoService = async (
+  managerId: string
+): Promise<ManagerStoreInfo> => {
+  const store = await resolveManagerStore(managerId);
+  const storeName = store ? effectiveStoreName(store) : undefined;
+
+  return {
+    assigned: Boolean(store && (store.storeId || store.storeName)),
+    ...(store?.storeId ? { storeId: store.storeId } : {}),
+    ...(storeName ? { storeName } : {}),
+  };
+};
+
 // Build a Mongo filter that only matches products of the given store
 const buildStoreFilter = (store: ManagerStore): Filter<Product> | null => {
   const clauses: Filter<Product>[] = [];
@@ -291,4 +313,53 @@ export const deleteMyStoreProductService = async (
   if (result.deletedCount === 0) return { status: "not_found" };
 
   return { status: "ok" };
+};
+
+// POST /manager/products - create a product in the manager's assigned store
+export const createMyStoreProductService = async (
+  managerId: string,
+  input: ProductCreateInput
+): Promise<CreateProductResult> => {
+  const store = await resolveManagerStore(managerId);
+  if (!store) return { status: "forbidden" };
+
+  const assignedName = effectiveStoreName(store);
+  if (!assignedName) return { status: "forbidden" };
+
+  // The store identity always comes from the manager's own assignment - a
+  // supplied store name must match it so a product can never land in a
+  // foreign store
+  if (input.storeName && input.storeName.trim() !== assignedName) {
+    return { status: "store_mismatch" };
+  }
+
+  const price = input.price;
+  const discountPrice = input.discountPrice ?? price;
+  const discountPercentage =
+    price > 0
+      ? Math.max(0, Math.round(((price - discountPrice) / price) * 100))
+      : 0;
+
+  const now = new Date();
+  const product: Product = {
+    name: input.name,
+    description: input.description,
+    image: input.image,
+    storeName: assignedName,
+    category: input.category,
+    unit: input.unit,
+    price,
+    discountPrice,
+    discountPercentage,
+    isAvailable: true,
+    isFeatured: false,
+    isActive: true,
+    stock: input.stock,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const result = await productCollection.insertOne(product);
+
+  return { status: "ok", product: { ...product, _id: result.insertedId } };
 };

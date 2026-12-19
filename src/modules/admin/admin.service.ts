@@ -1,5 +1,5 @@
 
-import { ObjectId } from "mongodb";
+import { ObjectId, type Filter } from "mongodb";
 import { db } from "../../config/db.js";
 import { AdminProfileUpdateInput, AdminStats, RevenueDocument, StoreManager, TransactionResponse } from "./admin.model.js";
 
@@ -134,10 +134,12 @@ export const getAdminStatsService = async (): Promise<AdminStats> => {
 export const getAllManagersService = async (): Promise<StoreManager[]> => {
   const database = db;
 
+  // better-auth stores accounts in the "user" collection (singular);
+  // match the manager role case-insensitively so no manager is missed
   const managers = await database
-    .collection<StoreManager>("users")
+    .collection<StoreManager>("user")
     .find(
-      { role: "manager" },
+      { role: { $regex: /^manager$/i } } as unknown as Filter<StoreManager>,
       {
         projection: {
           password: 0,
@@ -147,7 +149,11 @@ export const getAllManagersService = async (): Promise<StoreManager[]> => {
     .sort({ createdAt: -1 })
     .toArray();
 
-  return managers;
+  // Accounts created before the status flag existed are active by default
+  return managers.map((manager) => ({
+    ...manager,
+    isActive: typeof manager.isActive === "boolean" ? manager.isActive : true,
+  }));
 };
 
 // Activate / Deactivate Manager
@@ -161,10 +167,11 @@ export const updateManagerStatusService = async (
     throw new Error("Invalid manager ID");
   }
 
-  const result = await database.collection("users").updateOne(
+  const result = await database.collection("user").updateOne(
     {
       _id: new ObjectId(managerId),
-      role: "manager",
+      // same case-insensitive manager role filter as the listing above
+      role: { $regex: /^manager$/i },
     },
     {
       $set: {

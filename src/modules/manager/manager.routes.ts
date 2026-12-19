@@ -5,8 +5,10 @@ import {
   type Response,
 } from "express";
 import {
+  addMyStoreProduct,
   deleteMyStoreProduct,
   getManagerOverview,
+  getManagerStore,
   getMyStoreProducts,
   updateMyStoreProduct,
 } from "./manager.controller.js";
@@ -66,8 +68,12 @@ const requireManager = async (
 // Manager Overview Statistics
 router.get("/overview", getManagerOverview);
 
+// Store assigned to the signed-in manager (used by the Add Product form)
+router.get("/store", requireManager, getManagerStore);
+
 // My Store - products of the manager's assigned store
 router.get("/products", requireManager, getMyStoreProducts);
+router.post("/products", requireManager, addMyStoreProduct);
 router.patch("/products/:id", requireManager, updateMyStoreProduct);
 router.delete("/products/:id", requireManager, deleteMyStoreProduct);
 
