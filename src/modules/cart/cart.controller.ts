@@ -1,119 +1,164 @@
-
-import { Request, Response } from "express";
+import type { Request, Response } from "express";
 import cartService from "./cart.service.js";
+import type { CartApiResponse } from "./cart.model.js";
+
+interface AuthRequest extends Request {
+  user?: {
+    id: string;
+  };
+}
+
+const getRouteParam = (value: string | string[] | undefined): string =>
+  Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
+
+const getErrorStatus = (message: string): number => {
+  if (message === "Product not found" || message === "Cart item not found") {
+    return 404;
+  }
+
+  if (
+    message === "Invalid product ID" ||
+    message === "Product ID is required" ||
+    message.startsWith("Quantity must be")
+  ) {
+    return 400;
+  }
+
+  return 500;
+};
+
+const sendError = (res: Response<CartApiResponse>, error: unknown): void => {
+  const message =
+    error instanceof Error ? error.message : "Something went wrong";
+  const status = getErrorStatus(message);
+
+  if (status === 500) {
+    console.error("Cart Error:", error);
+  }
+
+  res.status(status).json({
+    success: false,
+    message: status === 500 ? "Failed to process cart request" : message,
+  });
+};
+
+const getUserId = (req: AuthRequest): string | undefined => req.user?.id;
 
 // Add Product to Cart
-const addToCart = async (req: Request, res: Response) => {
+const addToCart = async (
+  req: AuthRequest,
+  res: Response<CartApiResponse>
+): Promise<void> => {
   try {
-    const userId = (req as any).user?.id;
+    const userId = getUserId(req);
 
     if (!userId) {
-      return res.status(401).json({
+      res.status(401).json({
         success: false,
-        message: "Please login first",
+        message: "Unauthorized",
       });
+      return;
     }
 
     const result = await cartService.addToCart(userId, req.body);
 
-    return res.status(201).json({
+    res.status(201).json({
       success: true,
       message: "Product added to cart successfully",
       data: result,
     });
-  } catch (error: any) {
-    return res.status(400).json({
-      success: false,
-      message: error.message || "Failed to add product to cart",
-    });
+  } catch (error) {
+    sendError(res, error);
   }
 };
 
 // Get My Cart
-const getMyCart = async (req: Request, res: Response) => {
+const getMyCart = async (
+  req: AuthRequest,
+  res: Response<CartApiResponse>
+): Promise<void> => {
   try {
-    const userId = (req as any).user?.id;
+    const userId = getUserId(req);
 
     if (!userId) {
-      return res.status(401).json({
+      res.status(401).json({
         success: false,
-        message: "Please login first",
+        message: "Unauthorized",
       });
+      return;
     }
 
     const result = await cartService.getMyCart(userId);
 
-    return res.status(200).json({
+    res.status(200).json({
       success: true,
       message: "Cart retrieved successfully",
       data: result,
     });
-  } catch (error: any) {
-    return res.status(500).json({
-      success: false,
-      message: error.message || "Failed to retrieve cart",
-    });
+  } catch (error) {
+    sendError(res, error);
   }
 };
 
 // Update Cart Quantity
-const updateCart = async (req: Request, res: Response) => {
+const updateCart = async (
+  req: AuthRequest,
+  res: Response<CartApiResponse>
+): Promise<void> => {
   try {
-    const userId = (req as any).user?.id;
+    const userId = getUserId(req);
 
     if (!userId) {
-      return res.status(401).json({
+      res.status(401).json({
         success: false,
-        message: "Please login first",
+        message: "Unauthorized",
       });
+      return;
     }
 
+    const productId = getRouteParam(req.params.productId);
     const result = await cartService.updateCart(
       userId,
-      req.params.id as string,
+      productId,
       req.body
     );
 
-    return res.status(200).json({
+    res.status(200).json({
       success: true,
       message: "Cart updated successfully",
       data: result,
     });
-  } catch (error: any) {
-    return res.status(400).json({
-      success: false,
-      message: error.message || "Failed to update cart",
-    });
+  } catch (error) {
+    sendError(res, error);
   }
 };
 
 // Remove Product from Cart
-const removeFromCart = async (req: Request, res: Response) => {
+const removeFromCart = async (
+  req: AuthRequest,
+  res: Response<CartApiResponse>
+): Promise<void> => {
   try {
-    const userId = (req as any).user?.id;
+    const userId = getUserId(req);
 
     if (!userId) {
-      return res.status(401).json({
+      res.status(401).json({
         success: false,
-        message: "Please login first",
+        message: "Unauthorized",
       });
+      return;
     }
 
-    const result = await cartService.removeFromCart(
-      userId,
-      req.params.id as string
-    );
+    const productId = getRouteParam(req.params.productId);
+    const result = await cartService.removeFromCart(userId, productId);
 
-    return res.status(200).json({
+    res.status(200).json({
       success: true,
-      message: result.message,
+      message: "Product removed from cart successfully",
       data: result,
     });
-  } catch (error: any) {
-    return res.status(400).json({
-      success: false,
-      message: error.message || "Failed to remove product from cart",
-    });
+  } catch (error) {
+    sendError(res, error);
   }
 };
 

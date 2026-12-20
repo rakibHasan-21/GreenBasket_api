@@ -5,6 +5,7 @@ import {
   type Response,
 } from "express";
 import { customerOverview } from "./customer.controller.js";
+import cartRouter from "../cart/cart.routes.js";
 
 const customerRouter = Router();
 const webUrl = process.env.WEB_URL ?? "http://localhost:3000";
@@ -62,6 +63,9 @@ const requireCustomer = async (
   }
 };
 
-customerRouter.get("/overview", requireCustomer, customerOverview);
+customerRouter.use(requireCustomer);
+
+customerRouter.get("/overview", customerOverview);
+customerRouter.use("/cart", cartRouter);
 
 export default customerRouter;

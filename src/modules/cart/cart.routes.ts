@@ -3,9 +3,9 @@ import cartController from "./cart.controller.js";
 
 const cartRouter = Router();
 
-cartRouter.post("/", cartController.addToCart);
 cartRouter.get("/", cartController.getMyCart);
-cartRouter.patch("/:id", cartController.updateCart);
-cartRouter.delete("/:id", cartController.removeFromCart);
+cartRouter.post("/", cartController.addToCart);
+cartRouter.patch("/:productId", cartController.updateCart);
+cartRouter.delete("/:productId", cartController.removeFromCart);
 
 export default cartRouter;
