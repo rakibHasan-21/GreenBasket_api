@@ -1,5 +1,4 @@
-
-import { Request, Response } from "express";
+﻿import { Request, Response } from "express";
 import { generateChatResponse } from "./chat.service.js";
 
 export const chatController = async (
@@ -16,7 +15,7 @@ export const chatController = async (
     ) {
       return res.status(400).json({
         success: false,
-        message: "Please provide a valid message.",
+        message: "Please provide a valid message (max 2000 characters).",
       });
     }
 
@@ -27,7 +26,8 @@ export const chatController = async (
         (item) =>
           !item ||
           !["user", "model"].includes(item.role) ||
-          typeof item.text !== "string"
+          typeof item.text !== "string" ||
+          item.text.length > 4000
       )
     ) {
       return res.status(400).json({
@@ -36,7 +36,7 @@ export const chatController = async (
       });
     }
 
-    const reply = await generateChatResponse(
+    const result = await generateChatResponse(
       message.trim(),
       history
     );
@@ -44,16 +44,31 @@ export const chatController = async (
     return res.status(200).json({
       success: true,
       message: "AI response generated successfully",
-      data: {
-        reply,
-      },
+      data: result,
     });
   } catch (error) {
     console.error("Chat Controller Error:", error);
 
+    const message =
+      error instanceof Error ? error.message : "AI assistant is temporarily unavailable.";
+
+    if (message.startsWith("AI_USAGE_LIMIT:")) {
+      return res.status(429).json({
+        success: false,
+        message: message.replace("AI_USAGE_LIMIT:", "").trim(),
+      });
+    }
+
+    if (message.startsWith("AI_CONFIG:")) {
+      return res.status(503).json({
+        success: false,
+        message: message.replace("AI_CONFIG:", "").trim(),
+      });
+    }
+
     return res.status(500).json({
       success: false,
-      message: "AI assistant is temporarily unavailable.",
+      message: "AI assistant is temporarily unavailable. Please try again.",
     });
   }
 };
