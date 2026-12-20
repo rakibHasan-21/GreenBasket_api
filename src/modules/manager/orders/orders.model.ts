@@ -11,15 +11,37 @@ export const ORDER_STATUSES = [
 
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
+export interface ManagerOrderItem {
+  productId?: string;
+  name?: string;
+  image?: string;
+  storeName?: string;
+  unit?: string;
+  price?: number;
+  originalPrice?: number;
+  quantity?: number;
+  lineTotal?: number;
+}
+
 export interface ManagerOrder {
   _id?: ObjectId;
   orderNumber?: string;
+  customerId?: string | ObjectId;
   customerName?: string;
-  createdAt?: Date;
-  updatedAt?: Date;
+  contactNumber?: string;
+  deliveryAddress?: string;
+  items?: ManagerOrderItem[];
+  totalQuantity?: number;
+  subtotal?: number;
   totalAmount?: number;
   paymentStatus?: string;
+  paymentMethod?: string;
+  paymentTime?: Date | null;
   orderStatus?: string;
+  // Older order documents may have stored the status under this field.
+  status?: string;
   storeId?: string | ObjectId;
   storeName?: string;
+  createdAt?: Date;
+  updatedAt?: Date;
 }

@@ -4,7 +4,13 @@ import {
   type Request,
   type Response,
 } from "express";
-import { customerOverview } from "./customer.controller.js";
+import {
+  cancelCustomerOrder,
+  customerOverview,
+  getCustomerOrders,
+  getCustomerProfile,
+  updateCustomerProfile,
+} from "./customer.controller.js";
 import cartRouter from "../cart/cart.routes.js";
 import checkoutRouter from "../checkout/checkout.routes.js";
 
@@ -67,6 +73,10 @@ const requireCustomer = async (
 customerRouter.use(requireCustomer);
 
 customerRouter.get("/overview", customerOverview);
+customerRouter.get("/orders", getCustomerOrders);
+customerRouter.patch("/orders/:orderId/cancel", cancelCustomerOrder);
+customerRouter.get("/profile", getCustomerProfile);
+customerRouter.patch("/profile", updateCustomerProfile);
 customerRouter.use("/cart", cartRouter);
 customerRouter.use("/checkout", checkoutRouter);
 

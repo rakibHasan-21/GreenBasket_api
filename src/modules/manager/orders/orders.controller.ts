@@ -1,5 +1,4 @@
 import type { Request, Response } from "express";
-import { resolveManagerStore } from "../manager.service.js";
 import {
   getManagerOrders,
   updateManagerOrderStatus,
@@ -25,17 +24,7 @@ export const getOrders = async (req: ManagerRequest, res: Response) => {
       });
     }
 
-    const store = await resolveManagerStore(managerId);
-    const storeKey = store?.storeId ?? store?.storeName;
-
-    if (!store || !storeKey) {
-      return res.status(403).json({
-        success: false,
-        message: "No store assigned to this manager",
-      });
-    }
-
-    const orders = await getManagerOrders(storeKey, store.storeName);
+    const orders = await getManagerOrders(managerId);
 
     return res.status(200).json({
       success: true,
@@ -66,28 +55,17 @@ export const updateOrderStatus = async (req: ManagerRequest, res: Response) => {
     const orderId = getRouteParam(req.params.id);
     const { status } = req.body ?? {};
 
-    if (typeof status !== "string") {
+    if (typeof status !== "string" || !status.trim()) {
       return res.status(400).json({
         success: false,
         message: "Invalid order status",
       });
     }
 
-    const store = await resolveManagerStore(managerId);
-    const storeKey = store?.storeId ?? store?.storeName;
-
-    if (!store || !storeKey) {
-      return res.status(403).json({
-        success: false,
-        message: "No store assigned to this manager",
-      });
-    }
-
     const result = await updateManagerOrderStatus(
       orderId,
-      storeKey,
-      status,
-      store.storeName
+      managerId,
+      status
     );
 
     return res.status(200).json({
@@ -101,11 +79,11 @@ export const updateOrderStatus = async (req: ManagerRequest, res: Response) => {
     const statusCode =
       message === "Order not found in your store"
         ? 404
-        : message === "Invalid order ID" ||
-            message === "Invalid order status" ||
-            message === "Assigned store not found"
-          ? 400
-          : 500;
+        : message === "No store assigned to this manager"
+          ? 403
+          : message === "Invalid order ID" || message === "Invalid order status"
+            ? 400
+            : 500;
 
     if (statusCode === 500) {
       console.error("Update Manager Order Status Error:", error);
