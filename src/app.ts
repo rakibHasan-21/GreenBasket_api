@@ -11,7 +11,7 @@ import routes from "./routes/index.js";
 export const app: Express = express();
 app.use(
   cors({
-    origin: process.env.WEB_URL ?? "http://localhost:3000",
+    origin: true,
     credentials: true,
   })
 )
