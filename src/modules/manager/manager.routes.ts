@@ -40,11 +40,12 @@ const resolveManagerSession = async (
       user?: { id?: string; role?: string; email?: string };
     } | null;
 
-    if (
-      !response.ok ||
-      !session?.user?.id ||
-      session.user.role !== "manager"
-    ) {
+    const role =
+      typeof session?.user?.role === "string"
+        ? session.user.role.trim().toLowerCase()
+        : "";
+
+    if (!response.ok || !session?.user?.id || role !== "manager") {
       return null;
     }
 
@@ -78,26 +79,8 @@ const requireManager = async (
   next();
 };
 
-// Attaches the manager id when a valid manager session is present but
-// never rejects the request (the overview stays reachable as before and
-// simply falls back to unscoped statistics without a session)
-const attachManager = async (
-  req: Request & { user?: ManagerSessionUser },
-  _res: Response,
-  next: NextFunction
-): Promise<void> => {
-  const manager = await resolveManagerSession(req);
-
-  if (manager) {
-    req.user = manager;
-  }
-
-  next();
-};
-
-// Manager Overview Statistics (product stats scoped to the signed-in
-// manager's store when a manager session is present)
-router.get("/overview", attachManager, getManagerOverview);
+// Manager Overview Statistics (scoped to the signed-in manager's store)
+router.get("/overview", requireManager, getManagerOverview);
 
 // Store assigned to the signed-in manager (used by the Add Product form)
 router.get("/store", requireManager, getManagerStore);

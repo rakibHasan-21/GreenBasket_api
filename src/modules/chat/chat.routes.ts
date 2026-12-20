@@ -37,12 +37,49 @@
 
 
 
-import { Router } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import { chatController } from "./chat.controller.js";
-// import { chatController } from "./chat.controller";
 
 const chatRouter = Router();
+const webUrl = process.env.WEB_URL ?? "http://localhost:3000";
 
-chatRouter.post("/general", chatController);
+const requireAuth = async (
+  req: Request & { user?: { id: string; role?: string } },
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const cookie = req.headers.cookie;
+
+    if (!cookie) {
+      res.status(401).json({ success: false, message: "Unauthorized" });
+      return;
+    }
+
+    const response = await fetch(`${webUrl}/api/auth/get-session`, {
+      headers: { cookie },
+    });
+
+    const session = (await response.json()) as {
+      user?: { id?: string; role?: string };
+    } | null;
+
+    if (!response.ok || !session?.user?.id) {
+      res.status(401).json({ success: false, message: "Unauthorized" });
+      return;
+    }
+
+    req.user = {
+      id: session.user.id,
+      ...(typeof session.user.role === "string" ? { role: session.user.role } : {}),
+    };
+    next();
+  } catch (error) {
+    console.error("Chat Auth Error:", error);
+    res.status(401).json({ success: false, message: "Unauthorized" });
+  }
+};
+
+chatRouter.post("/general", requireAuth, chatController);
 
 export default chatRouter;

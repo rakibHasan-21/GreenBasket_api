@@ -35,7 +35,12 @@ const requireAdmin = async (
       user?: { id?: string; role?: string };
     } | null;
 
-    if (!response.ok || !session?.user?.id || session.user.role !== "admin") {
+    const role =
+      typeof session?.user?.role === "string"
+        ? session.user.role.trim().toLowerCase()
+        : "";
+
+    if (!response.ok || !session?.user?.id || role !== "admin") {
       res.status(401).json({
         success: false,
         message: "Unauthorized",
@@ -55,6 +60,8 @@ const requireAdmin = async (
   }
 };
 
+adminRouter.use(requireAdmin);
+
 // Admin Overview Statistics
 adminRouter.get("/stats", getAdminStats);
 
@@ -62,7 +69,7 @@ adminRouter.get("/stats", getAdminStats);
 adminRouter.get("/managers", getAllManagers);
 adminRouter.patch("/managers/:id/status", updateManagerStatus);
 adminRouter.get("/transactions", getAllTransactions);
-adminRouter.get("/profile", requireAdmin, getAdminProfile);
-adminRouter.patch("/profile", requireAdmin, updateAdminProfile);
+adminRouter.get("/profile", getAdminProfile);
+adminRouter.patch("/profile", updateAdminProfile);
 
 export default adminRouter;
