@@ -94,54 +94,105 @@ const toCustomerOrderSummary = (
 export const getCustomerOverview = async (
   customerId: string
 ): Promise<CustomerOverview> => {
-  const orders = await orderCollection
-    .find(buildCustomerFilter(customerId))
-    .sort({ createdAt: -1, _id: -1 })
-    .toArray();
+  const match = buildCustomerFilter(customerId);
+  const normalizedStatusExpr = {
+    $trim: {
+      input: {
+        $toLower: {
+          $ifNull: ["$orderStatus", { $ifNull: ["$status", ""] }],
+        },
+      },
+    },
+  };
 
-  let pendingOrders = 0;
-  let completedOrders = 0;
-  let cancelledOrders = 0;
+  const [statsAgg, recentOrdersDocs] = await Promise.all([
+    orderCollection
+      .aggregate<{
+        _id: null;
+        totalOrders: number;
+        pendingOrders: number;
+        completedOrders: number;
+        cancelledOrders: number;
+        totalSpending: number;
+      }>([
+        { $match: match },
+        { $addFields: { normalizedStatus: normalizedStatusExpr } },
+        {
+          $group: {
+            _id: null,
+            totalOrders: { $sum: 1 },
+            pendingOrders: {
+              $sum: { $cond: [{ $eq: ["$normalizedStatus", "pending"] }, 1, 0] },
+            },
+            completedOrders: {
+              $sum: {
+                $cond: [
+                  {
+                    $in: [
+                      "$normalizedStatus",
+                      ["out for delivery", "completed", "complete", "delivered"],
+                    ],
+                  },
+                  1,
+                  0,
+                ],
+              },
+            },
+            cancelledOrders: {
+              $sum: {
+                $cond: [
+                  { $in: ["$normalizedStatus", ["cancel", "cancelled", "canceled"]] },
+                  1,
+                  0,
+                ],
+              },
+            },
+            totalSpending: {
+              $sum: {
+                $cond: [
+                  { $in: ["$normalizedStatus", ["cancel", "cancelled", "canceled"]] },
+                  0,
+                  { $ifNull: ["$totalAmount", 0] },
+                ],
+              },
+            },
+          },
+        },
+      ])
+      .toArray(),
 
-  for (const order of orders) {
-    const status = normalizeStatus(getRawOrderStatus(order));
+    orderCollection
+      .find(match)
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(5)
+      .toArray(),
+  ]);
 
-    if (PENDING_STATUSES.has(status)) {
-      pendingOrders += 1;
-    } else if (CANCELLED_STATUSES.has(status)) {
-      cancelledOrders += 1;
-    } else if (COMPLETED_STATUSES.has(status)) {
-      completedOrders += 1;
-    }
-  }
+  const stats = statsAgg[0];
+  const recentOrders: CustomerRecentOrder[] = recentOrdersDocs.map((order) => {
+    const orderId = order._id ? String(order._id) : "";
+    const status = getRawOrderStatus(order);
+    const createdAt = getOrderDate(order);
 
-  const recentOrders: CustomerRecentOrder[] = orders
-    .slice(0, 5)
-    .map((order) => {
-      const orderId = order._id ? String(order._id) : "";
-      const status = getRawOrderStatus(order);
-      const createdAt = getOrderDate(order);
-
-      return {
-        _id: orderId,
-        orderId,
-        orderNumber: order.orderNumber ?? "",
-        createdAt,
-        date: createdAt,
-        totalAmount: getOrderAmount(order),
-        orderStatus: status,
-        status,
-        ...(order.paymentStatus
-          ? { paymentStatus: order.paymentStatus }
-          : {}),
-      };
-    });
+    return {
+      _id: orderId,
+      orderId,
+      orderNumber: order.orderNumber ?? "",
+      createdAt,
+      date: createdAt,
+      totalAmount: getOrderAmount(order),
+      orderStatus: status,
+      status,
+      ...(order.paymentStatus ? { paymentStatus: order.paymentStatus } : {}),
+    };
+  });
 
   return {
-    totalOrders: orders.length,
-    pendingOrders,
-    completedOrders,
-    cancelledOrders,
+    totalOrders: stats?.totalOrders ?? 0,
+    pendingOrders: stats?.pendingOrders ?? 0,
+    completedOrders: stats?.completedOrders ?? 0,
+    cancelledOrders: stats?.cancelledOrders ?? 0,
+    totalSpending: stats?.totalSpending ?? 0,
     recentOrders,
   };
 };

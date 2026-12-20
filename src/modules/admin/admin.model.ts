@@ -1,6 +1,18 @@
 import { ObjectId } from "mongodb";
 
+export interface AdminMonthlySale {
+  month: string; // YYYY-MM
+  revenue: number;
+  orders: number;
+}
+
+export interface AdminOrderStatusStat {
+  status: string;
+  count: number;
+}
+
 export interface AdminStats {
+  totalUsers: number;
   totalCustomers: number;
   totalManagers: number;
   totalStores: number;
@@ -9,6 +21,8 @@ export interface AdminStats {
   pendingOrders: number;
   deliveredOrders: number;
   totalRevenue: number;
+  monthlySales: AdminMonthlySale[];
+  orderStatusBreakdown: AdminOrderStatusStat[];
 }
 
 export interface RevenueDocument {

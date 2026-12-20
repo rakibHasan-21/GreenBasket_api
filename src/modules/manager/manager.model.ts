@@ -6,6 +6,13 @@ export const getManagerProducts = async (storeId: string) => {
   return await productCollection.find({ storeId }).toArray();
 };
 
+export interface ManagerBestSellingProduct {
+  productId: string;
+  name: string;
+  totalQuantity: number;
+  totalRevenue: number;
+}
+
 // Store Manager Overview Statistics
 export interface ManagerOverview {
   totalProducts: number;
@@ -16,6 +23,7 @@ export interface ManagerOverview {
   pendingOrders: number;
   completedOrders: number;
   totalSales: number;
+  bestSellingProducts: ManagerBestSellingProduct[];
 }
 
 export interface ManagerOverviewApiResponse {

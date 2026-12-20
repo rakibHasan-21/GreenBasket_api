@@ -36,6 +36,7 @@ export interface CustomerOverview {
   pendingOrders: number;
   completedOrders: number;
   cancelledOrders: number;
+  totalSpending: number;
   recentOrders: CustomerRecentOrder[];
 }
 

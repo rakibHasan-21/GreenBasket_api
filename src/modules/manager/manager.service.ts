@@ -53,99 +53,104 @@ export const getManagerOverviewService = async (
     "order",
     "Order",
   ]);
-  const transactionsCollection = resolveCollection(collectionNames, "transactions", [
-    "transactions",
-    "Transactions",
-    "transaction",
-    "Transaction",
-    "payments",
-    "Payments",
-    "payment",
-    "Payment",
-  ]);
 
-  const productFilter = managerId
-    ? await buildMyStoreFilter(managerId)
-    : null;
+  const store = managerId ? await resolveManagerStore(managerId) : null;
+  const storeName = store ? effectiveStoreName(store) : undefined;
+  const storeId = store?.storeId;
+
+  const productFilter = managerId ? await buildMyStoreFilter(managerId) : null;
   const productScope: Filter<Product> = productFilter ?? {};
+
+  const orderClauses: Record<string, unknown>[] = [];
+  if (storeName) {
+    orderClauses.push({ storeName });
+    orderClauses.push({ "items.storeName": storeName });
+  }
+  if (storeId) {
+    orderClauses.push({ storeId });
+    if (ObjectId.isValid(storeId)) {
+      orderClauses.push({ storeId: new ObjectId(storeId) });
+    }
+  }
+
+  const orderScope = orderClauses.length > 0 ? { $or: orderClauses } : {};
+  const normalizedStatusExpr = {
+    $toLower: { $ifNull: ["$orderStatus", { $ifNull: ["$status", ""] }] },
+  };
 
   const [
     totalProducts,
     availableProducts,
     lowStockProducts,
     outOfStockProducts,
-    totalOrders,
-    pendingOrders,
-    completedOrders,
-    salesFromTransactions,
-    salesFromOrders,
+    orderStatsAgg,
+    bestSellingAgg,
   ] = await Promise.all([
-    // Total Products (manager's store)
     productCollection.countDocuments(productScope),
-
-    // Available Products
     productCollection.countDocuments({
       ...productScope,
       isAvailable: true,
     }),
-
-    // Low Stock Products (in stock, but running out)
     productCollection.countDocuments({
       ...productScope,
       stock: { $gt: 0, $lte: LOW_STOCK_THRESHOLD },
     }),
-
-    // Out of Stock Products
     productCollection.countDocuments({
       ...productScope,
       stock: { $lte: 0 },
     }),
 
-    // Total Orders
-    ordersCollection.countDocuments(),
-
-    // Pending Orders
-    ordersCollection.countDocuments({ status: /^pending$/i }),
-
-    // Completed Orders
-    ordersCollection.countDocuments({
-      status: /^(completed|delivered)$/i,
-    }),
-
-    // Total Sales from successful payments
-    transactionsCollection
-      .aggregate<SalesDocument>([
-        {
-          $match: {
-            $or: [
-              { status: /^success(ful)?$/i },
-              { paymentStatus: /^success(ful)?$/i },
-            ],
-          },
-        },
-        {
-          $group: {
-            _id: null,
-            total: { $sum: "$amount" },
-          },
-        },
-      ])
-      .toArray(),
-
-    // Fallback: sales from completed orders when no transaction records exist
     ordersCollection
-      .aggregate<SalesDocument>([
+      .aggregate<{
+        _id: null;
+        totalOrders: number;
+        pendingOrders: number;
+        completedOrders: number;
+        totalSales: number;
+      }>([
+        { $match: orderScope },
         {
-          $match: { status: /^(completed|delivered)$/i },
+          $addFields: {
+            normalizedStatus: normalizedStatusExpr,
+          },
         },
         {
           $group: {
             _id: null,
-            total: {
+            totalOrders: { $sum: 1 },
+            pendingOrders: {
+              $sum: { $cond: [{ $eq: ["$normalizedStatus", "pending"] }, 1, 0] },
+            },
+            completedOrders: {
               $sum: {
-                $ifNull: [
-                  "$totalAmount",
-                  { $ifNull: ["$total", { $ifNull: ["$amount", 0] }] },
+                $cond: [
+                  {
+                    $in: [
+                      "$normalizedStatus",
+                      ["completed", "complete", "delivered", "out for delivery"],
+                    ],
+                  },
+                  1,
+                  0,
+                ],
+              },
+            },
+            totalSales: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $not: [{ $in: ["$normalizedStatus", ["cancel", "cancelled", "canceled"]] }] },
+                      {
+                        $in: [
+                          { $toLower: { $ifNull: ["$paymentStatus", ""] } },
+                          ["paid", "success", "successful"],
+                        ],
+                      },
+                    ],
+                  },
+                  { $ifNull: ["$totalAmount", { $ifNull: ["$total", { $ifNull: ["$amount", 0] }] }] },
+                  0,
                 ],
               },
             },
@@ -153,20 +158,74 @@ export const getManagerOverviewService = async (
         },
       ])
       .toArray(),
+
+    ordersCollection
+      .aggregate<{
+        _id: string;
+        name: string;
+        totalQuantity: number;
+        totalRevenue: number;
+      }>([
+        { $match: orderScope },
+        {
+          $addFields: {
+            normalizedStatus: normalizedStatusExpr,
+          },
+        },
+        {
+          $match: {
+            normalizedStatus: { $nin: ["cancel", "cancelled", "canceled"] },
+          },
+        },
+        { $unwind: "$items" },
+        ...(storeName
+          ? [{ $match: { "items.storeName": storeName } }]
+          : []),
+        {
+          $group: {
+            _id: {
+              $ifNull: ["$items.productId", { $ifNull: ["$items.name", "unknown"] }],
+            },
+            name: { $first: { $ifNull: ["$items.name", "Unknown Product"] } },
+            totalQuantity: { $sum: { $ifNull: ["$items.quantity", 0] } },
+            totalRevenue: {
+              $sum: {
+                $ifNull: [
+                  "$items.lineTotal",
+                  {
+                    $multiply: [
+                      { $ifNull: ["$items.price", 0] },
+                      { $ifNull: ["$items.quantity", 0] },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        },
+        { $sort: { totalQuantity: -1, totalRevenue: -1 } },
+        { $limit: 5 },
+      ])
+      .toArray(),
   ]);
 
-  const transactionSales = salesFromTransactions[0]?.total ?? 0;
-  const orderSales = salesFromOrders[0]?.total ?? 0;
+  const orderStats = orderStatsAgg[0];
 
   return {
     totalProducts,
     availableProducts,
     lowStockProducts,
     outOfStockProducts,
-    totalOrders,
-    pendingOrders,
-    completedOrders,
-    totalSales: transactionSales > 0 ? transactionSales : orderSales,
+    totalOrders: orderStats?.totalOrders ?? 0,
+    pendingOrders: orderStats?.pendingOrders ?? 0,
+    completedOrders: orderStats?.completedOrders ?? 0,
+    totalSales: orderStats?.totalSales ?? 0,
+    bestSellingProducts: bestSellingAgg.map((item) => ({
+      productId: String(item._id ?? ""),
+      name: item.name || "Unknown Product",
+      totalQuantity: item.totalQuantity || 0,
+      totalRevenue: item.totalRevenue || 0,
+    })),
   };
 };
 

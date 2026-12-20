@@ -53,71 +53,144 @@ export const getAdminStatsService = async (): Promise<AdminStats> => {
     "Payment",
   ]);
 
+  const now = new Date();
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5, 1));
+
   const [
-    totalCustomers,
-    totalManagers,
+    userRoleStats,
     totalStores,
     totalProducts,
-    totalOrders,
-    pendingOrders,
-    deliveredOrders,
-    revenueResult,
+    orderStatusAgg,
+    revenueAgg,
+    monthlySalesAgg,
   ] = await Promise.all([
-    // Total Customers
-    usersCollection.countDocuments({
-      role: /^customer$/i,
-    }),
+    usersCollection
+      .aggregate<{ _id: string; count: number }>([
+        {
+          $group: {
+            _id: { $toLower: { $ifNull: ["$role", "unknown"] } },
+            count: { $sum: 1 },
+          },
+        },
+      ])
+      .toArray(),
 
-    // Total Store Managers
-    usersCollection.countDocuments({
-      role: /^(manager|store[\s_-]?manager)$/i,
-    }),
-
-    // Total Stores
     storesCollection.countDocuments(),
 
-    // Total Products
     productsCollection.countDocuments(),
 
-    // Total Orders
-    ordersCollection.countDocuments(),
+    ordersCollection
+      .aggregate<{ _id: string; count: number }>([
+        {
+          $addFields: {
+            normalizedStatus: {
+              $trim: {
+                input: {
+                  $toLower: {
+                    $ifNull: ["$orderStatus", { $ifNull: ["$status", "unknown"] }],
+                  },
+                },
+              },
+            },
+          },
+        },
+        {
+          $group: {
+            _id: "$normalizedStatus",
+            count: { $sum: 1 },
+          },
+        },
+        { $sort: { count: -1 } },
+      ])
+      .toArray(),
 
-    // Pending Orders
-    ordersCollection.countDocuments({
-      status: /^pending$/i,
-    }),
-
-    // Delivered Orders
-    ordersCollection.countDocuments({
-      status: /^delivered$/i,
-    }),
-
-    // Total Revenue from Successful Payments
     transactionsCollection
-      .aggregate<RevenueDocument>([
+      .aggregate<{ _id: null; totalRevenue: number }>([
         {
           $match: {
             $or: [
-              { status: /^success(ful)?$/i },
-              { paymentStatus: /^success(ful)?$/i },
+              { status: { $regex: /^success(ful)?$/i } },
+              { paymentStatus: { $regex: /^success(ful)?$/i } },
+              { status: { $regex: /^paid$/i } },
+              { paymentStatus: { $regex: /^paid$/i } },
             ],
           },
         },
         {
           $group: {
             _id: null,
-            totalRevenue: {
-              $sum: "$amount",
-            },
+            totalRevenue: { $sum: { $ifNull: ["$amount", 0] } },
           },
         },
       ])
       .toArray(),
+
+    transactionsCollection
+      .aggregate<{ _id: string; revenue: number; orders: number }>([
+        {
+          $match: {
+            $or: [
+              { status: { $regex: /^success(ful)?$/i } },
+              { paymentStatus: { $regex: /^success(ful)?$/i } },
+              { status: { $regex: /^paid$/i } },
+              { paymentStatus: { $regex: /^paid$/i } },
+            ],
+          },
+        },
+        {
+          $addFields: {
+            saleDate: {
+              $ifNull: ["$createdAt", { $ifNull: ["$updatedAt", "$_id"] }],
+            },
+          },
+        },
+        {
+          $match: {
+            saleDate: { $gte: monthStart },
+          },
+        },
+        {
+          $group: {
+            _id: {
+              $dateToString: {
+                format: "%Y-%m",
+                date: "$saleDate",
+              },
+            },
+            revenue: { $sum: { $ifNull: ["$amount", 0] } },
+            orders: { $sum: 1 },
+          },
+        },
+        { $sort: { _id: 1 } },
+      ])
+      .toArray(),
   ]);
 
-  const totalRevenue = revenueResult[0]?.totalRevenue ?? 0;
+  const roleCounts = new Map(
+    userRoleStats.map((item) => [String(item._id || "unknown"), item.count])
+  );
+  const totalCustomers = roleCounts.get("customer") ?? 0;
+  const totalManagers =
+    (roleCounts.get("manager") ?? 0) +
+    (roleCounts.get("store manager") ?? 0) +
+    (roleCounts.get("store_manager") ?? 0) +
+    (roleCounts.get("store-manager") ?? 0);
+  const totalUsers = userRoleStats.reduce((sum, item) => sum + (item.count || 0), 0);
+
+  const orderStatusBreakdown = orderStatusAgg.map((item) => ({
+    status: item._id || "unknown",
+    count: item.count || 0,
+  }));
+  const totalOrders = orderStatusBreakdown.reduce((sum, item) => sum + item.count, 0);
+  const pendingOrders = orderStatusBreakdown
+    .filter((item) => item.status === "pending")
+    .reduce((sum, item) => sum + item.count, 0);
+  const deliveredOrders = orderStatusBreakdown
+    .filter((item) => ["delivered", "out for delivery", "completed", "complete"].includes(item.status))
+    .reduce((sum, item) => sum + item.count, 0);
 
   return {
+    totalUsers,
     totalCustomers,
     totalManagers,
     totalStores,
@@ -125,7 +198,13 @@ export const getAdminStatsService = async (): Promise<AdminStats> => {
     totalOrders,
     pendingOrders,
     deliveredOrders,
-    totalRevenue,
+    totalRevenue: revenueAgg[0]?.totalRevenue ?? 0,
+    monthlySales: monthlySalesAgg.map((item) => ({
+      month: item._id,
+      revenue: item.revenue || 0,
+      orders: item.orders || 0,
+    })),
+    orderStatusBreakdown,
   };
 };
 
