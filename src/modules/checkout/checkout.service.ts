@@ -312,7 +312,7 @@ const buildOrderLookupFilter = (
 };
 
 // Marks the order Paid, records the Stripe transaction and only then clears
-// the customer's cart. Safe to call multiple times for the same session.
+// the purchased cart lines. Safe to call multiple times for the same session.
 const fulfillCheckoutSession = async (
   session: Stripe.Checkout.Session,
   paidAt: Date
@@ -330,29 +330,28 @@ const fulfillCheckoutSession = async (
     return false;
   }
 
-  if (order.paymentStatus === "Paid") {
-    return true;
-  }
-
   const paymentTime = Number.isNaN(paidAt.getTime()) ? new Date() : paidAt;
   const transactionId = getPaymentIntentId(session) ?? session.id;
 
-  const result = await ordersCollection.updateOne(
-    { _id: order._id, paymentStatus: { $ne: "Paid" } },
-    {
-      $set: {
-        paymentStatus: "Paid",
-        stripeSessionId: session.id,
-        stripeTransactionId: transactionId,
-        paymentTime,
-        updatedAt: paymentTime,
-      },
-    }
-  );
+  if (order.paymentStatus !== "Paid") {
+    const result = await ordersCollection.updateOne(
+      { _id: order._id, paymentStatus: { $ne: "Paid" } },
+      {
+        $set: {
+          paymentStatus: "Paid",
+          stripeSessionId: session.id,
+          stripeTransactionId: transactionId,
+          paymentTime,
+          updatedAt: paymentTime,
+          ...(order.orderStatus === "Cancel" ? { orderStatus: "Pending" } : {}),
+        },
+      }
+    );
 
-  if (result.modifiedCount === 0) {
-    // Another request already fulfilled this order.
-    return true;
+    // If another request won the race, continue to ensure side effects exist.
+    if (result.modifiedCount === 0 && result.matchedCount === 0) {
+      return true;
+    }
   }
 
   await transactionsCollection.updateOne(
@@ -375,7 +374,27 @@ const fulfillCheckoutSession = async (
   );
 
   // Cart is cleared only after Stripe confirms a successful payment.
-  await CartCollection.deleteMany({ userId: order.customerId });
+  // Remove only the purchased product lines so items added after checkout remain.
+  const purchasedProductIds = (order.items ?? [])
+    .map((item) => item.productId)
+    .filter((id): id is string => typeof id === "string" && id.length > 0);
+
+  if (purchasedProductIds.length > 0) {
+    const productVariants: Array<ObjectId | string> = [];
+    for (const id of purchasedProductIds) {
+      productVariants.push(id);
+      if (isObjectIdString(id)) {
+        productVariants.push(new ObjectId(id));
+      }
+    }
+
+    await CartCollection.deleteMany({
+      userId: order.customerId,
+      productId: { $in: productVariants as unknown as ObjectId[] },
+    } as unknown as Filter<{ userId: string; productId: ObjectId }>);
+  } else {
+    await CartCollection.deleteMany({ userId: order.customerId });
+  }
 
   return true;
 };

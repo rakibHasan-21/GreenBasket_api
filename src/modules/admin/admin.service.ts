@@ -1,7 +1,145 @@
 
+import { randomBytes, scrypt } from "node:crypto";
 import { ObjectId, type Filter } from "mongodb";
 import { db } from "../../config/db.js";
 import { AdminProfileUpdateInput, AdminStats, RevenueDocument, StoreManager, TransactionResponse } from "./admin.model.js";
+
+export class AdminServiceError extends Error {
+  status: number;
+
+  constructor(message: string, status = 400) {
+    super(message);
+    this.name = "AdminServiceError";
+    this.status = status;
+  }
+}
+
+export interface CreateManagerInput {
+  name: string;
+  email: string;
+  password: string;
+  storeId?: string;
+  storeName?: string;
+  image?: string;
+  phone?: string;
+}
+
+const escapeRegExp = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const derivePasswordKey = (
+  password: string,
+  salt: string
+): Promise<Buffer> =>
+  new Promise((resolve, reject) => {
+    scrypt(
+      password.normalize("NFKC"),
+      salt,
+      64,
+      { N: 16384, r: 16, p: 1, maxmem: 128 * 16384 * 16 * 2 },
+      (error, key) => {
+        if (error) reject(error);
+        else resolve(key);
+      }
+    );
+  });
+
+// Matches Better Auth's credential password hash format so the created
+// manager can sign in through the existing authentication flow.
+const hashManagerPassword = async (password: string): Promise<string> => {
+  const salt = randomBytes(16).toString("hex");
+  const key = await derivePasswordKey(password, salt);
+  return `${salt}:${key.toString("hex")}`;
+};
+
+export const createManagerService = async (
+  input: CreateManagerInput
+): Promise<StoreManager> => {
+  const database = db;
+  const usersCollection = database.collection("user");
+  const accountsCollection = database.collection("account");
+  const normalizedEmail = input.email.trim().toLowerCase();
+
+  const existingUser = await usersCollection.findOne({
+    email: {
+      $regex: `^${escapeRegExp(normalizedEmail)}$`,
+      $options: "i",
+    },
+  });
+
+  if (existingUser) {
+    const existingRole =
+      typeof existingUser.role === "string"
+        ? existingUser.role.trim().toLowerCase()
+        : "";
+
+    throw new AdminServiceError(
+      existingRole === "manager"
+        ? "A manager account with this email already exists"
+        : "An account with this email already exists",
+      409
+    );
+  }
+
+  const passwordHash = await hashManagerPassword(input.password);
+  const now = new Date();
+  const userId = new ObjectId();
+
+  const userDocument: Record<string, unknown> = {
+    _id: userId,
+    name: input.name.trim(),
+    email: normalizedEmail,
+    emailVerified: false,
+    role: "manager",
+    isActive: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const storeId = input.storeId?.trim();
+  const storeName = input.storeName?.trim();
+  const image = input.image?.trim();
+  const phone = input.phone?.trim();
+
+  if (storeId) userDocument.storeId = storeId;
+  if (storeName) userDocument.storeName = storeName;
+  if (image) userDocument.image = image;
+  if (phone) userDocument.phone = phone;
+
+  try {
+    await usersCollection.insertOne(userDocument);
+  } catch (error) {
+    if ((error as { code?: number }).code === 11000) {
+      throw new AdminServiceError(
+        "An account with this email already exists",
+        409
+      );
+    }
+
+    throw error;
+  }
+
+  try {
+    await accountsCollection.insertOne({
+      _id: new ObjectId(),
+      userId,
+      accountId: String(userId),
+      providerId: "credential",
+      password: passwordHash,
+      createdAt: now,
+      updatedAt: now,
+    });
+  } catch (error) {
+    // Roll back the user if the credential account could not be saved so a
+    // failed creation never leaves a half-created manager behind.
+    await usersCollection.deleteOne({ _id: userId });
+    throw error;
+  }
+
+  // Return the inserted document directly. A post-insert read is unnecessary
+  // and could turn an already-successful creation into a 500 response.
+  return userDocument as unknown as StoreManager;
+};
 
 export const getAdminStatsService = async (): Promise<AdminStats> => {
   const database = db;
@@ -243,7 +381,7 @@ export const updateManagerStatusService = async (
   const database = db;
 
   if (!ObjectId.isValid(managerId)) {
-    throw new Error("Invalid manager ID");
+    throw new AdminServiceError("Invalid manager ID", 400);
   }
 
   const result = await database.collection("user").updateOne(
@@ -271,8 +409,14 @@ export const getAllTransactionsService = async (
 ): Promise<TransactionResponse[]> => {
   const database = db;
 
-  const matchStage = status
-    ? { status }
+  const normalizedStatus = status?.trim();
+  const matchStage = normalizedStatus
+    ? {
+        status: {
+          $regex: `^${normalizedStatus.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+          $options: "i",
+        },
+      }
     : {};
 
   const transactions = await database
@@ -297,7 +441,7 @@ export const getAllTransactionsService = async (
       },
       {
         $lookup: {
-          from: "users",
+          from: "user",
           localField: "customerId",
           foreignField: "_id",
           as: "customer",
@@ -345,7 +489,7 @@ export const getAdminProfileService = async (adminId: string) => {
   const database = db;
 
   if (!ObjectId.isValid(adminId)) {
-    throw new Error("Invalid admin ID");
+    throw new AdminServiceError("Invalid admin ID", 400);
   }
 
   const admin = await database.collection("user").findOne(
@@ -370,7 +514,7 @@ export const updateAdminProfileService = async (
   const database = db;
 
   if (!ObjectId.isValid(adminId)) {
-    throw new Error("Invalid admin ID");
+    throw new AdminServiceError("Invalid admin ID", 400);
   }
 
   const updateData: AdminProfileUpdateInput & {

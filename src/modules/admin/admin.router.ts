@@ -1,6 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import {
-    getAdminProfile,
+  createManager,
+  getAdminProfile,
   getAdminStats,
   getAllManagers,
   getAllTransactions,
@@ -67,6 +68,7 @@ adminRouter.get("/stats", getAdminStats);
 
 // Admin managers 
 adminRouter.get("/managers", getAllManagers);
+adminRouter.post("/managers", createManager);
 adminRouter.patch("/managers/:id/status", updateManagerStatus);
 adminRouter.get("/transactions", getAllTransactions);
 adminRouter.get("/profile", getAdminProfile);

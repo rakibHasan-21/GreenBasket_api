@@ -307,6 +307,14 @@ export const updateMyStoreProduct = async (
       return;
     }
 
+    if (result.status === "invalid") {
+      res.status(400).json({
+        success: false,
+        message: result.message,
+      });
+      return;
+    }
+
     if (result.status === "not_found") {
       res.status(404).json({
         success: false,

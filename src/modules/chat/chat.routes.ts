@@ -69,9 +69,19 @@ const requireAuth = async (
       return;
     }
 
+    const role =
+      typeof session.user.role === "string"
+        ? session.user.role.trim().toLowerCase()
+        : "";
+
+    if (role && role !== "customer") {
+      res.status(403).json({ success: false, message: "Forbidden" });
+      return;
+    }
+
     req.user = {
       id: session.user.id,
-      ...(typeof session.user.role === "string" ? { role: session.user.role } : {}),
+      ...(role ? { role } : {}),
     };
     next();
   } catch (error) {

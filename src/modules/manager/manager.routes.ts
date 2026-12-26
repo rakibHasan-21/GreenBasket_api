@@ -4,6 +4,8 @@ import {
   type Request,
   type Response,
 } from "express";
+import { ObjectId } from "mongodb";
+import { db } from "../../config/db.js";
 import {
   addMyStoreProduct,
   deleteMyStoreProduct,
@@ -47,6 +49,17 @@ const resolveManagerSession = async (
 
     if (!response.ok || !session?.user?.id || role !== "manager") {
       return null;
+    }
+
+    if (ObjectId.isValid(session.user.id)) {
+      const managerUser = await db.collection("user").findOne(
+        { _id: new ObjectId(session.user.id) },
+        { projection: { isActive: 1, role: 1 } }
+      );
+
+      if (managerUser?.isActive === false) {
+        return null;
+      }
     }
 
     return {

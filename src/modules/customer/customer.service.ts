@@ -78,6 +78,11 @@ const getOrderDate = (order: CustomerOrder): Date | null =>
 const getPaymentStatus = (order: CustomerOrder): string =>
   order.paymentStatus?.trim() || "Unpaid";
 
+const isOrderPaid = (order: CustomerOrder): boolean =>
+  ["paid", "success", "successful"].includes(
+    getPaymentStatus(order).toLowerCase()
+  );
+
 const toCustomerOrderSummary = (
   order: CustomerOrder & { _id?: ObjectId }
 ): CustomerOrderSummary => ({
@@ -88,7 +93,7 @@ const toCustomerOrderSummary = (
   totalAmount: getOrderAmount(order),
   paymentStatus: getPaymentStatus(order),
   orderStatus: getRawOrderStatus(order) || "Pending",
-  canCancel: isOrderCancellable(order),
+  canCancel: isOrderCancellable(order) && !isOrderPaid(order),
 });
 
 export const getCustomerOverview = async (
@@ -150,9 +155,32 @@ export const getCustomerOverview = async (
             totalSpending: {
               $sum: {
                 $cond: [
-                  { $in: ["$normalizedStatus", ["cancel", "cancelled", "canceled"]] },
-                  0,
+                  {
+                    $and: [
+                      {
+                        $not: [
+                          {
+                            $in: [
+                              "$normalizedStatus",
+                              ["cancel", "cancelled", "canceled"],
+                            ],
+                          },
+                        ],
+                      },
+                      {
+                        $in: [
+                          {
+                            $toLower: {
+                              $trim: { input: { $ifNull: ["$paymentStatus", ""] } },
+                            },
+                          },
+                          ["paid", "success", "successful"],
+                        ],
+                      },
+                    ],
+                  },
                   { $ifNull: ["$totalAmount", 0] },
+                  0,
                 ],
               },
             },
@@ -214,13 +242,24 @@ export const getCustomerOrders = async (
 
 const buildCancellableStatusFilter = (): Filter<CustomerOrder> =>
   ({
-    $or: [
-      { orderStatus: { $regex: /^pending$/i } },
+    $and: [
       {
-        orderStatus: { $exists: false },
-        status: { $regex: /^pending$/i },
+        $or: [
+          { orderStatus: { $regex: /^pending$/i } },
+          {
+            orderStatus: { $exists: false },
+            status: { $regex: /^pending$/i },
+          },
+          { orderStatus: null, status: { $regex: /^pending$/i } },
+        ],
       },
-      { orderStatus: null, status: { $regex: /^pending$/i } },
+      {
+        $or: [
+          { paymentStatus: { $exists: false } },
+          { paymentStatus: null },
+          { paymentStatus: { $not: { $regex: /^(paid|success|successful)$/i } } },
+        ],
+      },
     ],
   }) as Filter<CustomerOrder>;
 

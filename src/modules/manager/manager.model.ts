@@ -96,4 +96,5 @@ export interface ManagerStoreInfo {
 export type StoreMutationResult =
   | { status: "forbidden" }
   | { status: "not_found" }
+  | { status: "invalid"; message: string }
   | { status: "ok"; product?: Product };

@@ -38,7 +38,6 @@ const getEffectivePriceExpression = () => ({
       $and: [
         { $gt: ["$discountPrice", 0] },
         { $lt: ["$discountPrice", "$price"] },
-        { $gt: ["$discountPercentage", 0] },
       ],
     },
     "$discountPrice",
@@ -195,11 +194,18 @@ const loadProductById = async (id: string) => {
 };
 
 const loadAllOffers = () => {
-  return productCollection.find({
-    isAvailable: true,
-    isActive: true,
-    discountPercentage: { $gt: 0 },
-  }).toArray();
+  return productCollection
+    .find({
+      isAvailable: true,
+      isActive: true,
+      $expr: {
+        $and: [
+          { $gt: ["$discountPrice", 0] },
+          { $lt: ["$discountPrice", "$price"] },
+        ],
+      },
+    } as Filter<Product>)
+    .toArray();
 };
 
 export default {

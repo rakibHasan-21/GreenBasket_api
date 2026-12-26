@@ -62,10 +62,35 @@ export const getManagerOverviewService = async (
   const productScope: Filter<Product> = productFilter ?? {};
 
   const orderClauses: Record<string, unknown>[] = [];
-  if (storeName) {
-    orderClauses.push({ storeName });
-    orderClauses.push({ "items.storeName": storeName });
+  const storeNames = new Set<string>();
+
+  const addStoreName = (value: unknown) => {
+    const key = toStoreKey(value);
+    if (key) storeNames.add(key);
+  };
+
+  addStoreName(storeName);
+  addStoreName(storeId);
+
+  if (managerId && ObjectId.isValid(managerId)) {
+    const managerProducts = await productCollection
+      .find(
+        { managerId } as Filter<Product>,
+        { projection: { storeName: 1, storeId: 1 } }
+      )
+      .toArray();
+
+    for (const product of managerProducts) {
+      addStoreName(product.storeName);
+      addStoreName((product as unknown as { storeId?: unknown }).storeId);
+    }
   }
+
+  for (const name of storeNames) {
+    orderClauses.push({ storeName: name });
+    orderClauses.push({ "items.storeName": name });
+  }
+
   if (storeId) {
     orderClauses.push({ storeId });
     if (ObjectId.isValid(storeId)) {
@@ -73,7 +98,14 @@ export const getManagerOverviewService = async (
     }
   }
 
-  const orderScope = orderClauses.length > 0 ? { $or: orderClauses } : {};
+  // If a manager has no store assignment and no store-linked products,
+  // never fall back to all orders.
+  const orderScope =
+    orderClauses.length > 0
+      ? { $or: orderClauses }
+      : managerId
+        ? { _id: { $exists: false } }
+        : {};
   const normalizedStatusExpr = {
     $toLower: { $ifNull: ["$orderStatus", { $ifNull: ["$status", ""] }] },
   };
@@ -178,9 +210,11 @@ export const getManagerOverviewService = async (
           },
         },
         { $unwind: "$items" },
-        ...(storeName
-          ? [{ $match: { "items.storeName": storeName } }]
-          : []),
+        ...(storeNames.size > 0
+          ? [{ $match: { "items.storeName": { $in: Array.from(storeNames) } } }]
+          : managerId
+            ? [{ $match: { _id: { $exists: false } } }]
+            : []),
         {
           $group: {
             _id: {
@@ -376,9 +410,44 @@ export const updateMyStoreProductService = async (
     ...storeFilter,
   };
 
+  const existing = await productCollection.findOne(filter);
+  if (!existing) return { status: "not_found" };
+
+  const nextPrice = updates.price ?? existing.price;
+  const hasDiscountPrice = Object.prototype.hasOwnProperty.call(updates, "discountPrice");
+  let nextDiscountPrice = hasDiscountPrice
+    ? (updates.discountPrice ?? nextPrice)
+    : (existing.discountPrice ?? nextPrice);
+
+  if (nextDiscountPrice > nextPrice) {
+    // If price was lowered below an existing discount, clamp to price (no discount).
+    if (!hasDiscountPrice && Object.prototype.hasOwnProperty.call(updates, "price")) {
+      nextDiscountPrice = nextPrice;
+    } else {
+      return { status: "invalid", message: "Discount price cannot be greater than price" };
+    }
+  }
+
+  const discountPercentage =
+    nextPrice > 0 && nextDiscountPrice > 0 && nextDiscountPrice < nextPrice
+      ? Math.max(0, Math.round(((nextPrice - nextDiscountPrice) / nextPrice) * 100))
+      : 0;
+
+  const normalizedUpdates: ProductUpdateInput = {
+    ...updates,
+    ...(Object.prototype.hasOwnProperty.call(updates, "price") ||
+    Object.prototype.hasOwnProperty.call(updates, "discountPrice")
+      ? {
+          price: nextPrice,
+          discountPrice: nextDiscountPrice,
+          discountPercentage,
+        }
+      : {}),
+  };
+
   const product = await productCollection.findOneAndUpdate(
     filter,
-    { $set: { ...updates, updatedAt: new Date() } },
+    { $set: { ...normalizedUpdates, updatedAt: new Date() } },
     { returnDocument: "after" }
   );
 

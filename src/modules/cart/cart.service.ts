@@ -169,19 +169,32 @@ const addToCart = async (
 
   const product = await productCollection.findOne({ _id: productObjectId });
 
-  if (!product) {
+  if (!product || !product.isActive || !product.isAvailable) {
     throw new Error("Product not found");
+  }
+
+  const availableStock = Math.max(0, Math.floor(product.stock || 0));
+  if (availableStock < 1) {
+    throw new Error("This product is out of stock");
   }
 
   const existingFilter = buildCartProductFilter(userId, data.productId);
   const existingCart = await CartCollection.findOne(existingFilter);
+  const currentQuantity = existingCart?.quantity || 0;
+  const nextQuantity = currentQuantity + quantity;
+
+  if (nextQuantity > availableStock) {
+    throw new Error(`Only ${availableStock} item(s) available in stock`);
+  }
 
   if (existingCart) {
     await CartCollection.updateOne(
       { _id: existingCart._id, userId },
       {
-        $inc: { quantity },
-        $set: { updatedAt: new Date() },
+        $set: {
+          quantity: nextQuantity,
+          updatedAt: new Date(),
+        },
       }
     );
   } else {
@@ -212,9 +225,23 @@ const updateCart = async (
 ): Promise<CartSummary> => {
   const quantity = parseQuantity(data?.quantity);
 
-  await getProductObjectId(productId);
+  const productObjectId = getProductObjectId(productId);
+  const product = await productCollection.findOne({ _id: productObjectId });
 
-  const result = await CartCollection.updateOne(
+  if (!product || !product.isActive || !product.isAvailable) {
+    throw new Error("Product not found");
+  }
+
+  const availableStock = Math.max(0, Math.floor(product.stock || 0));
+  if (quantity > availableStock) {
+    throw new Error(
+      availableStock > 0
+        ? `Only ${availableStock} item(s) available in stock`
+        : "This product is out of stock"
+    );
+  }
+
+  const result = await CartCollection.updateMany(
     buildCartProductFilter(userId, productId),
     {
       $set: {
@@ -238,7 +265,7 @@ const removeFromCart = async (
 ): Promise<CartSummary> => {
   await getProductObjectId(productId);
 
-  const result = await CartCollection.deleteOne(
+  const result = await CartCollection.deleteMany(
     buildCartProductFilter(userId, productId)
   );
 
